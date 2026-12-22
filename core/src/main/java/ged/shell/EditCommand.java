@@ -1,7 +1,9 @@
 package ged.shell;
 
 import ged.edit.FamilyForm;
+import ged.edit.Numbered;
 import ged.edit.PersonForm;
+import ged.edit.RecordEdits;
 import ged.edit.Records;
 import ged.model.Family;
 import ged.model.Person;
@@ -44,6 +46,7 @@ final class EditCommand implements Command {
                   edit occupation=Sailor residence=Livorno
                   edit census.date=1881 census.place=London religion=Methodist
                   edit emigrated=1890 cremated=1950
+                  edit residence.2.place=Paris occupation.2=Teacher
                   edit surname=Rossi given="Maria Luisa"
                   edit families/F4 married="12 jun 1870" marriage.place=Roma
                   edit @F2@ divorced=yes hidden=yes
@@ -61,8 +64,11 @@ final class EditCommand implements Command {
                 %s
                   aliases: an event's verb or GEDCOM tag (emigrated, cremated, cens),
                   NAMEplace (emigratedplace); the form shows these once recorded
-                Occupation, residence and the events and facts above edit the first
-                one recorded; others are kept.
+                More than one of a kind are numbered in file order: residence.date
+                is the first residence's, residence.2.date the second's, occupation.2
+                the second occupation. The next number adds one (residence.3.place=Lyon
+                when there are two); emptying a fact, or an event's date and place,
+                removes it.
                 Family fields: %s
                   aliases: married, wedding, marriageplace, divorce, divorceplace, hide
                 Dates: %s
@@ -141,17 +147,24 @@ final class EditCommand implements Command {
         }
     }
 
-    private static final class PersonEdit extends Editable<PersonForm.Change> {
+    /// One change to a person: a plain form field's (`field` set), or a
+    /// numbered one's (`residence.2.place`).
+    private record PersonChange(String key, String before, String after, PersonForm.Change field) {}
+
+    private static final class PersonEdit extends Editable<PersonChange> {
         private final String id;
         private final String key;
         private final Context ctx;
         private Map<PersonForm.Field, String> seen;
+        private Map<String, String> seenNumbered;
+        /// The numbered changes' writer, from the last diff.
+        private RecordEdits.Plan pending = RecordEdits.Plan.NONE;
 
         PersonEdit(Person p, Context ctx) {
             this.id = p.id();
             this.key = p.key();
             this.ctx = ctx;
-            this.seen = PersonForm.values(p);
+            reseen(p);
         }
 
         /// The person as they are now; another front end may have changed
@@ -162,11 +175,51 @@ final class EditCommand implements Command {
 
         @Override String key() { return key; }
         @Override String render(String error) { return PersonForm.render(p(), error); }
-        @Override void reseen() { seen = PersonForm.values(p()); }
+        @Override void reseen() { reseen(p()); }
+
+        private void reseen(Person p) {
+            seen = PersonForm.values(p);
+            seenNumbered = Numbered.values(p);
+        }
 
         @Override
-        List<PersonForm.Change> diff(Map<String, String> byKey) {
-            return PersonForm.diff(p(), fields(byKey, PersonForm.Field::parse, this::unknown), ctx.g().isGedcom7());
+        List<PersonChange> diff(Map<String, String> byKey) {
+            var parsed = new LinkedHashMap<Object, String>();
+            for (var e : byKey.entrySet()) {
+                var f = Numbered.anyField(e.getKey()).orElseThrow(() -> new CommandException(unknown(e.getKey())));
+                if (parsed.put(f, e.getValue()) != null) throw new CommandException(e.getKey() + " given twice");
+            }
+            var p = p();
+            var fields = PersonForm.diff(p, plain(parsed), ctx.g().isGedcom7());
+            return changes(fields, Numbered.diff(ctx.g(), p, Map.of(), numbered(parsed), fields));
+        }
+
+        @Override
+        List<PersonChange> diffForm(String text) {
+            var parsed = Records.parseForm(text, Numbered::anyField, Numbered::keyOf);
+            var p = p();
+            var fields = PersonForm.diff(p, seen, plain(parsed), ctx.g().isGedcom7());
+            return changes(fields, Numbered.diff(ctx.g(), p, seenNumbered, numbered(parsed), fields));
+        }
+
+        private static Map<PersonForm.Field, String> plain(Map<Object, String> parsed) {
+            var out = new LinkedHashMap<PersonForm.Field, String>();
+            parsed.forEach((f, v) -> { if (f instanceof PersonForm.Field pf) out.put(pf, v); });
+            return out;
+        }
+
+        private static Map<Numbered.Key, String> numbered(Map<Object, String> parsed) {
+            var out = new LinkedHashMap<Numbered.Key, String>();
+            parsed.forEach((f, v) -> { if (f instanceof Numbered.Key k) out.put(k, v); });
+            return out;
+        }
+
+        private List<PersonChange> changes(List<PersonForm.Change> fields, Numbered.Result more) {
+            pending = more.plan();
+            var out = new java.util.ArrayList<PersonChange>();
+            fields.forEach(c -> out.add(new PersonChange(c.field().key, c.before(), c.after(), c)));
+            more.changes().forEach(c -> out.add(new PersonChange(c.key(), c.before(), c.after(), null)));
+            return out;
         }
 
         /// Points family fields at the family they belong to.
@@ -181,19 +234,22 @@ final class EditCommand implements Command {
             return key + " is a family field: " + where;
         }
 
-        @Override List<PersonForm.Change> diffForm(String text) { return PersonForm.diffForm(p(), seen, text, ctx.g().isGedcom7()); }
-
         @Override
-        List<Row> rows(List<PersonForm.Change> changes) {
-            return changes.stream().map(c -> new Row(c.field().key, c.before(), c.after())).toList();
+        List<Row> rows(List<PersonChange> changes) {
+            return changes.stream().map(c -> new Row(c.key(), c.before(), c.after())).toList();
         }
 
         @Override
-        String apply(List<PersonForm.Change> changes) {
-            var fresh = PersonForm.apply(ctx.g(), p(), changes);
+        String apply(List<PersonChange> changes) {
+            var fields = changes.stream().map(PersonChange::field).filter(java.util.Objects::nonNull).toList();
+            var fresh = p();
+            // the plain fields first: a first residence they add comes before a residence.2
+            if (!fields.isEmpty()) fresh = PersonForm.apply(ctx.g(), fresh, fields);
+            if (!pending.isEmpty()) fresh = RecordEdits.apply(ctx.g(), fresh, List.of(pending));
+            pending = RecordEdits.Plan.NONE;
             var s = ctx.style();
             notes.clear();
-            if (changes.stream().anyMatch(c -> c.field() == PersonForm.Field.SEX)) {
+            if (fields.stream().anyMatch(c -> c.field() == PersonForm.Field.SEX)) {
                 for (var f : ctx.g().familiesAsSpouse(fresh)) {
                     boolean husband = f.husband().filter(fresh.id()::equals).isPresent();
                     boolean clash = husband ? fresh.sex() == Person.Sex.FEMALE : fresh.sex() == Person.Sex.MALE;

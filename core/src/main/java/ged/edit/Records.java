@@ -20,7 +20,7 @@ public final class Records {
     /// Parses an edited form. Fields left out of the text are unchanged.
     ///
     /// @throws IllegalArgumentException on unknown or repeated fields
-    static <F> Map<F, String> parseForm(String text, Function<String, Optional<F>> field, Function<F, String> key) {
+    public static <F> Map<F, String> parseForm(String text, Function<String, Optional<F>> field, Function<F, String> key) {
         var out = new LinkedHashMap<F, String>();
         int lineNo = 0;
         for (var line : text.split("\r?\n")) {

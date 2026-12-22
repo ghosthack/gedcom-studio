@@ -229,6 +229,7 @@ the error at the top. The same fields work without an editor, for scripts:
 edit mother sex=F born="12 jun 1850" birthplace="Genova, Italia"
 bin/gedcom-shell tree.ged -c 'edit @I12@ died="abt 1920" deathplace=Roma; save'
 edit census.date=1881 census.place=London religion=Methodist
+edit residence.2.place=Paris occupation.2=Teacher
 ```
 
 A family opens the same way, with its marriage and divorce (the partners
@@ -270,14 +271,20 @@ edit @F2@ hidden=yes
   immigration, naturalisation, census, retirement, will, probate,
   cremation. Facts take a value: education, religion, title, nationality.
   Each also answers to its verb or tag (`emigrated=1890`, `cens=1881`,
-  `cremated.place=Woking`). Like occupation, they edit the first one
-  recorded, and a fact with a date, place, sources or notes can be changed
-  but not removed.
+  `cremated.place=Woking`). A fact with a date, place, sources or notes can
+  be changed but not removed.
+- **More than one of a kind are numbered**, in file order. `residence.date`
+  is the first residence's, `residence.2.date` and `residence.2.place` the
+  second's, `occupation.2` the second occupation, `census.3` the third
+  census's date; the form lists every one. The next number adds another
+  (`residence.3.place=Lyon` when there are two), placed after the others, and
+  a gap is refused. Emptying a numbered fact removes it; emptying an event's
+  date and place removes it too, unless it has sources or notes, which are
+  kept under a bare `RESI Y`. `NOUN.1` is the plain field.
 - **Baptism** is written as `BAPM`, unless the person's record already uses
   `CHR` (christening) for it; `christening` is a separate field only when
-  the record has both. **Occupation** and **residence** edit the
-  first one recorded; any others are left alone, and an occupation with
-  a date, place, sources or notes can be changed but not removed.
+  the record has both. An occupation with a date, place, sources or notes
+  can be changed but not removed.
   Divorce works the same way: a divorce date or place implies `divorced:
   yes`, which with no details writes `1 DIV Y`.
 - **Edits stay in memory until `save`**. The prompt shows `*` while there
@@ -500,11 +507,11 @@ As a Maven dependency (after `mvn install` here):
 
 ## Not (yet) supported
 
-Editing an event or fact other than the first of its kind, custom `EVEN`
-and `FACT` records, and family events beyond marriage and divorce; and
+In the shell, custom `EVEN` and `FACT` records, and family events beyond
+marriage and divorce (the web and desktop apps edit both); and
 export/convert from the JS version.
 
-The web and desktop apps share those limits, and add their own: repositories
+The web and desktop apps have limits of their own: repositories
 and submitters are shown only as text where a source names them, and the
 daemon is for one person on their own computers (one token, no accounts),
 reachable from elsewhere through Tailscale or your own TLS certificate.

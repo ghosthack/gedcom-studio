@@ -202,6 +202,18 @@ public final class PersonForm {
         };
     }
 
+    /// The tag the field's records have on `rec`: the baptism's may be
+    /// `CHR`; null for the christening fields where the only `CHR` is the
+    /// baptism, and for fields with no tag.
+    static String recordedTag(Node rec, Field f) {
+        if (f.tag == null) return null;
+        return switch (f.tag) {
+            case "BAPM" -> baptismTag(rec);
+            case "CHR" -> christeningIsBaptism(rec) ? null : "CHR";
+            default -> f.tag;
+        };
+    }
+
     /// Baptism is `BAPM`; a file that records christenings (`CHR`) and no
     /// baptism keeps using `CHR`.
     private static String baptismTag(Node rec) {
@@ -231,20 +243,45 @@ public final class PersonForm {
                 #             BET 1800 AND 1810 · FROM 1914 TO 1918 · (free text)
                 #             1850-06-12 and "12 june 1850" are converted for you
                 #   deceased  yes or no; a death, burial or cremation implies yes
-                #   occupation, residence and the events and facts below edit the first
-                #             one recorded; any others are kept
+                #   more than one of a kind are numbered in file order: residence.2.place
+                #             is the second residence; add a line with the next number
+                #             to add another, or empty one to remove it
                 """);
         sb.append(addable(rec)).append('\n');
-        var shown = values(p).entrySet().stream().filter(e -> shown(rec, e.getKey())).toList();
-        int width = Math.max(16, shown.stream().mapToInt(e -> e.getKey().key.length() + 1).max().orElse(0));
-        Field previous = null;
-        for (var e : shown) {
+        // each kind's numbered fields follow its first one's: birth.date, birth.place, birth.2.date…
+        record Line(String key, String value, int group) {}
+        var lines = new ArrayList<Line>();
+        for (var e : values(p).entrySet()) {
             var f = e.getKey();
-            if (previous != null && group(previous) != group(f)) sb.append('\n');
-            sb.append(String.format("%-" + width + "s %s", f.key + ":", e.getValue()).stripTrailing()).append('\n');
-            previous = f;
+            if (!shown(rec, f)) continue;
+            lines.add(new Line(f.key, e.getValue(), group(f)));
+            boolean lastOfKind = f.part == Field.Part.VALUE || f.part == Field.Part.PLACE;
+            if (lastOfKind) numbered(rec, f).forEach((k, v) -> lines.add(new Line(k, v, group(f))));
+        }
+        int width = Math.max(16, lines.stream().mapToInt(l -> l.key.length() + 1).max().orElse(0));
+        Line previous = null;
+        for (var l : lines) {
+            if (previous != null && previous.group != l.group) sb.append('\n');
+            sb.append(String.format("%-" + width + "s %s", l.key + ":", l.value).stripTrailing()).append('\n');
+            previous = l;
         }
         return sb.toString();
+    }
+
+    /// The numbered fields of the second and later records of `place`'s
+    /// kind, date and place together (`residence.2.date`, `residence.2.place`).
+    private static Map<String, String> numbered(Node rec, Field last) {
+        if (last.part == Field.Part.VALUE) return Numbered.values(rec, last);
+        var dates = Numbered.values(rec, Field.of(last.tag, Field.Part.DATE)).entrySet().iterator();
+        var places = Numbered.values(rec, last).entrySet().iterator();
+        var out = new LinkedHashMap<String, String>();
+        while (dates.hasNext()) {
+            var d = dates.next();
+            var pl = places.next();
+            out.put(d.getKey(), d.getValue());
+            out.put(pl.getKey(), pl.getValue());
+        }
+        return out;
     }
 
     /// The rarer fields appear only when the record has them.
@@ -500,7 +537,10 @@ public final class PersonForm {
     /// events after the baptism, burial, cremation and probate after the
     /// death, attributes before the trailing tags, other events before the
     /// death.
+    /// Another `tag` where there is one already goes after the last of them,
+    /// so the records of a kind stay in order.
     static Node create(Node rec, String tag, String value) {
+        if (rec.first(tag).isPresent()) return rec.insertAfter(List.of(tag), tag, value);
         return switch (tag) {
             case "CHR", "ADOP" -> rec.insertAfter(List.of("NAME", "SEX", "BIRT", "BAPM", "CHR"), tag, value);
             case "BURI" -> afterOrTrailing(rec, List.of("DEAT"), tag, value);
