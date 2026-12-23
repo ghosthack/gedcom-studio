@@ -882,8 +882,9 @@ class EchoTest {
         Path copy = null;
         for (int i = 0; i < 100 && copy == null; i++) {
             if (Files.isDirectory(home.recoveryDir())) {
+                // not a copy still being written: those are hidden temp files, renamed into place when done
                 try (var files = Files.list(home.recoveryDir())) {
-                    copy = files.findFirst().orElse(null);
+                    copy = files.filter(f -> !f.getFileName().toString().startsWith(".")).findFirst().orElse(null);
                 }
             }
             if (copy == null) Thread.sleep(50);
