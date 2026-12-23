@@ -29,7 +29,7 @@ final class ShowCommand implements Command {
         return """
                 show [-r] [PATH...]
 
-                Shows every recorded fact, the families the person belongs to, notes
+                Shows every recorded fact in date order, the families the person belongs to, notes
                 and change date. With no PATH, shows the current location; at the
                 root, summarises the file (encoding, counts, date range, warnings).
 
@@ -66,7 +66,7 @@ final class ShowCommand implements Command {
         title(out, p.name().display(), p.key(), s);
         names(out, p, s);
         field(out, "Sex", switch (p.sex()) { case MALE -> "male"; case FEMALE -> "female"; default -> "unknown"; }, s);
-        for (var e : p.events()) event(out, e, s, ctx);
+        for (var e : Event.chronological(p.events())) event(out, e, s, ctx);
         age(p).ifPresent(a -> field(out, "Age", a, s));
         externalIds(out, p.node(), s);
 
@@ -89,7 +89,7 @@ final class ShowCommand implements Command {
             f.partnerOf(p.id()).flatMap(g::person).ifPresentOrElse(
                     x -> relative(out, "spouse", x, s),
                     () -> line(out, "spouse", s.dim("(unknown)"), s));
-            for (var e : f.events()) event(out, e, s, ctx);
+            for (var e : Event.chronological(f.events())) event(out, e, s, ctx);
             f.children().stream().flatMap(id -> g.person(id).stream())
                     .forEach(x -> relative(out, x.sex() == Person.Sex.FEMALE ? "daughter" : x.sex() == Person.Sex.MALE ? "son" : "child", x, s));
         }
@@ -105,7 +105,7 @@ final class ShowCommand implements Command {
         title(out, ctx.fs().familyTitle(f), f.key(), s);
         f.husband().flatMap(g::person).ifPresent(x -> relative(out, "husband", x, s));
         f.wife().flatMap(g::person).ifPresent(x -> relative(out, "wife", x, s));
-        for (var e : f.events()) event(out, e, s, ctx);
+        for (var e : Event.chronological(f.events())) event(out, e, s, ctx);
         externalIds(out, f.node(), s);
         if (!f.children().isEmpty()) {
             out.append('\n').append(s.heading("Children")).append('\n');
