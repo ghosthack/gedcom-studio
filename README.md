@@ -240,7 +240,16 @@ edit /families/F4
 edit @F2@ married="12 jun 1870" marriage.place="Genova, Italia"
 edit @F2@ divorced=no divorce.date= divorce.place=
 edit @F2@ hidden=yes
+edit @F2@ engaged=1869 banns.place=Genova marriage.2.date=1900
 ```
+
+Its rarer events work like a person's: engagement, banns, contract,
+licence, settlement, filing (of a divorce), annulment, census and residence
+appear once recorded, a comment lists the others, and each also answers to
+its verb or GEDCOM tag (`engaged`, `annulled`, `marb`). They go where
+genealogy programs put them: the steps before a marriage in the order they
+happen, the rest after the marriage. Repeats are numbered as for a person
+(`marriage.2.date`).
 
 - **Dates are checked and normalised**: `12 june 1850` and `1850-06-12`
   become `12 JUN 1850`, and `circa 1850` becomes `ABT 1850`. `BEF`, `AFT`,
@@ -507,9 +516,8 @@ As a Maven dependency (after `mvn install` here):
 
 ## Not (yet) supported
 
-In the shell, custom `EVEN` and `FACT` records, and family events beyond
-marriage and divorce (the web and desktop apps edit both); and
-export/convert from the JS version.
+In the shell, custom `EVEN` and `FACT` records (the web and desktop apps
+edit them); and export/convert from the JS version.
 
 The web and desktop apps have limits of their own: repositories
 and submitters are shown only as text where a source names them, and the

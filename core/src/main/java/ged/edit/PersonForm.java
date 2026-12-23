@@ -214,6 +214,27 @@ public final class PersonForm {
         };
     }
 
+    /// The person form's fields as [Numbered] sees them.
+    public static final Numbered.Fields<Field> NUMBERED = new Numbered.Fields<>() {
+        @Override public Optional<Field> parse(String name) { return Field.parse(name); }
+        @Override public List<Field> all() { return List.of(Field.values()); }
+        @Override public String key(Field f) { return f.key; }
+        @Override public String noun(Field f) { return f.noun(); }
+        @Override public String part(Field f) {
+            return switch (f.part) {
+                case DATE -> "date";
+                case PLACE -> "place";
+                case VALUE -> "value";
+                case OTHER -> null;
+            };
+        }
+        @Override public String tag(Node rec, Field f) { return recordedTag(rec, f); }
+        @Override public String untagged(Node rec, Field f, String key, int n) {
+            return key + ": this record's christening (CHR) is its baptism; use baptism." + n
+                    + (f.part == Field.Part.PLACE ? ".place" : ".date");
+        }
+    };
+
     /// Baptism is `BAPM`; a file that records christenings (`CHR`) and no
     /// baptism keeps using `CHR`.
     private static String baptismTag(Node rec) {
@@ -255,8 +276,7 @@ public final class PersonForm {
             var f = e.getKey();
             if (!shown(rec, f)) continue;
             lines.add(new Line(f.key, e.getValue(), group(f)));
-            boolean lastOfKind = f.part == Field.Part.VALUE || f.part == Field.Part.PLACE;
-            if (lastOfKind) numbered(rec, f).forEach((k, v) -> lines.add(new Line(k, v, group(f))));
+            Numbered.after(NUMBERED, rec, f).forEach((k, v) -> lines.add(new Line(k, v, group(f))));
         }
         int width = Math.max(16, lines.stream().mapToInt(l -> l.key.length() + 1).max().orElse(0));
         Line previous = null;
@@ -268,21 +288,6 @@ public final class PersonForm {
         return sb.toString();
     }
 
-    /// The numbered fields of the second and later records of `place`'s
-    /// kind, date and place together (`residence.2.date`, `residence.2.place`).
-    private static Map<String, String> numbered(Node rec, Field last) {
-        if (last.part == Field.Part.VALUE) return Numbered.values(rec, last);
-        var dates = Numbered.values(rec, Field.of(last.tag, Field.Part.DATE)).entrySet().iterator();
-        var places = Numbered.values(rec, last).entrySet().iterator();
-        var out = new LinkedHashMap<String, String>();
-        while (dates.hasNext()) {
-            var d = dates.next();
-            var pl = places.next();
-            out.put(d.getKey(), d.getValue());
-            out.put(pl.getKey(), pl.getValue());
-        }
-        return out;
-    }
 
     /// The rarer fields appear only when the record has them.
     private static boolean shown(Node rec, Field f) {

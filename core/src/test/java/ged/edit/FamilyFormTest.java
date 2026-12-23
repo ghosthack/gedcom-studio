@@ -57,7 +57,7 @@ class FamilyFormTest {
         assertEquals("yes", FamilyForm.values(g.family("F3").orElseThrow()).get(FamilyForm.Field.HIDDEN), "any case");
         assertEquals("no", FamilyForm.values(g.family("F4").orElseThrow()).get(FamilyForm.Field.HIDDEN));
         assertEquals(List.of("marriage.date", "marriage.place", "divorce.date", "divorce.place", "divorced", "hidden"),
-                FamilyForm.values(g.family("F1").orElseThrow()).keySet().stream().map(f -> f.key).toList());
+                FamilyForm.values(g.family("F1").orElseThrow()).keySet().stream().filter(f -> !f.isExtra()).map(f -> f.key).toList());
     }
 
     @Test

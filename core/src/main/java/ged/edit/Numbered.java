@@ -1,8 +1,6 @@
 package ged.edit;
 
 import ged.gedcom.Node;
-import ged.model.Genealogy;
-import ged.model.Person;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -11,12 +9,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
-/// The second and later events and facts of a kind in the person form:
-/// `residence.2.place`, `census.3.date`, `occupation.2`. `NOUN.N` is the
-/// N-th line recorded with the field's tag, in file order; `NOUN.1` is the
-/// plain field (`residence.1.place` is `residence.place`).
+/// The second and later events and facts of a kind in a person's or a
+/// family's form: `residence.2.place`, `census.3.date`, `occupation.2`,
+/// `marriage.2.date`. `NOUN.N` is the N-th line recorded with the field's
+/// tag, in file order; `NOUN.1` is the plain field (`residence.1.place` is
+/// `residence.place`).
 ///
 /// A number one past the last recorded adds one (`residence.3.place` when
 /// there are two). Emptying a numbered fact removes it, and an event left
@@ -26,23 +26,32 @@ import java.util.regex.Pattern;
 public final class Numbered {
     private Numbered() {}
 
-    /// The `n`-th (from 1) record of `field`'s tag, for that field's part.
-    public record Key(PersonForm.Field field, int n) {
-        public String key() {
-            return switch (field.part) {
-                case DATE -> field.noun() + "." + n + ".date";
-                case PLACE -> field.noun() + "." + n + ".place";
-                default -> field.noun() + "." + n;
-            };
+    /// What numbering needs to know about a form's fields ([PersonForm#NUMBERED],
+    /// [FamilyForm#NUMBERED]).
+    public interface Fields<F> {
+        /// The plain field a name means, with the form's aliases.
+        Optional<F> parse(String name);
+        /// Every field, in form order.
+        List<F> all();
+        String key(F f);
+        /// The event or fact the field belongs to: `census` for `census.date`.
+        String noun(F f);
+        /// `date`, `place` or `value` (a fact's text); null for a field that is
+        /// no part of an event or fact (a name, `deceased`).
+        String part(F f);
+        /// The tag of the field's records on `rec`, or null where it has none
+        /// of its own.
+        String tag(Node rec, F f);
+        /// Why `key` can't be numbered on `rec`, where [#tag] is null.
+        default String untagged(Node rec, F f, String key, int n) {
+            return key + ": can't be numbered here";
         }
+    }
 
-        /// The part of the event it writes: `date`, `place` or `value`.
-        String part() {
-            return switch (field.part) {
-                case DATE -> "date";
-                case PLACE -> "place";
-                default -> "value";
-            };
+    /// The `n`-th (from 1) record of `field`'s kind, for that field's part.
+    public record Key<F>(F field, int n, String noun, String part) {
+        public String key() {
+            return part.equals("value") ? noun + "." + n : noun + "." + n + "." + part;
         }
     }
 
@@ -59,29 +68,50 @@ public final class Numbered {
 
     /// Reads `residence.2.place`, `occupation.2`, `census.3` (the date, as
     /// `census` is) and the aliases the plain fields take (`emigrated.2`).
-    public static Optional<Key> parse(String name) {
+    public static <F> Optional<Key<F>> parse(Fields<F> fields, String name) {
         var n = name.strip().toLowerCase(Locale.ROOT).replace('_', '.').replace('-', '.');
         var m = NUMBERED.matcher(n);
         if (!m.matches()) return Optional.empty();
         int number = Integer.parseInt(m.group(2));
         if (number < 1) return Optional.empty();
         var base = m.group(1) + (m.group(3) == null ? "" : "." + m.group(3));
-        return PersonForm.Field.parse(base)
-                .filter(f -> f.tag != null)
-                .map(f -> new Key(f, number));
+        return fields.parse(base).filter(f -> fields.part(f) != null).map(f -> key(fields, f, number));
     }
 
-    /// A person-form field name: a [PersonForm.Field] (`residence.1.place`
-    /// is one), or a [Key] for a second or later record.
-    public static Optional<Object> anyField(String name) {
-        var plain = PersonForm.Field.parse(name);
+    private static <F> Key<F> key(Fields<F> fields, F f, int n) {
+        return new Key<>(f, n, fields.noun(f), fields.part(f));
+    }
+
+    /// A form field name: a plain field (`residence.1.place` is one), or a
+    /// [Key] for a second or later record.
+    public static <F> Optional<Object> anyField(Fields<F> fields, String name) {
+        var plain = fields.parse(name);
         if (plain.isPresent()) return Optional.of(plain.get());
-        return parse(name).map(k -> k.n() == 1 ? k.field() : k);
+        return parse(fields, name).map(k -> k.n() == 1 ? k.field() : k);
     }
 
     /// The form key of a field from [#anyField].
-    public static String keyOf(Object field) {
-        return field instanceof PersonForm.Field f ? f.key : ((Key) field).key();
+    public static <F> String keyOf(Fields<F> fields, Object field) {
+        return field instanceof Key<?> k ? k.key() : fields.key(cast(field));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <F> F cast(Object field) { return (F) field; }
+
+    /// Splits fields from [#anyField] into the plain ones and the numbered ones.
+    @SuppressWarnings("unchecked")
+    public static <F> Map<F, String> plain(Map<Object, String> parsed) {
+        var out = new LinkedHashMap<F, String>();
+        parsed.forEach((f, v) -> { if (!(f instanceof Key<?>)) out.put((F) f, v); });
+        return out;
+    }
+
+    /// See [#plain].
+    @SuppressWarnings("unchecked")
+    public static <F> Map<Key<F>, String> numbered(Map<Object, String> parsed) {
+        var out = new LinkedHashMap<Key<F>, String>();
+        parsed.forEach((f, v) -> { if (f instanceof Key<?> k) out.put((Key<F>) k, v); });
+        return out;
     }
 
     /// The records of `tag` on `rec`, in file order.
@@ -91,51 +121,74 @@ public final class Numbered {
 
     /// The numbered fields of the second and later records of `field`'s kind,
     /// with their values.
-    static Map<String, String> values(Node rec, PersonForm.Field field) {
+    static <F> Map<String, String> values(Fields<F> fields, Node rec, F field) {
         var out = new LinkedHashMap<String, String>();
-        var all = recorded(rec, PersonForm.recordedTag(rec, field));
-        for (int i = 1; i < all.size(); i++) out.put(new Key(field, i + 1).key(), part(all.get(i), field));
+        if (fields.part(field) == null) return out;
+        var all = recorded(rec, fields.tag(rec, field));
+        for (int i = 1; i < all.size(); i++) out.put(key(fields, field, i + 1).key(), part(all.get(i), fields.part(field)));
         return out;
     }
 
-    /// Every numbered field the person's form shows, with its value.
-    public static Map<String, String> values(Person p) {
+    /// Every numbered field the form shows, with its value.
+    public static <F> Map<String, String> values(Fields<F> fields, Node rec) {
         var out = new LinkedHashMap<String, String>();
-        for (var f : PersonForm.Field.values()) {
-            if (f.tag != null) out.putAll(values(p.node(), f));
+        for (var f : fields.all()) out.putAll(values(fields, rec, f));
+        return out;
+    }
+
+    /// The numbered lines that follow the field `last` in the form: where it
+    /// ends its kind (an event's place, a fact), every later record of the
+    /// kind, date and place together (`residence.2.date`, `residence.2.place`).
+    static <F> Map<String, String> after(Fields<F> fields, Node rec, F last) {
+        var part = fields.part(last);
+        if ("value".equals(part)) return values(fields, rec, last);
+        if (!"place".equals(part)) return Map.of();
+        var tag = fields.tag(rec, last);
+        var date = fields.all().stream()
+                .filter(f -> "date".equals(fields.part(f)) && fields.noun(f).equals(fields.noun(last)) && tag != null
+                        && tag.equals(fields.tag(rec, f)))
+                .findFirst();
+        var dates = date.map(d -> values(fields, rec, d)).orElse(Map.of()).entrySet().iterator();
+        var places = values(fields, rec, last).entrySet().iterator();
+        var out = new LinkedHashMap<String, String>();
+        while (places.hasNext()) {
+            if (dates.hasNext()) {
+                var d = dates.next();
+                out.put(d.getKey(), d.getValue());
+            }
+            var pl = places.next();
+            out.put(pl.getKey(), pl.getValue());
         }
         return out;
     }
 
-    private static String part(Node ev, PersonForm.Field f) {
-        return switch (f.part) {
-            case DATE -> ev.text("DATE");
-            case PLACE -> ev.text("PLAC");
+    private static String part(Node ev, String part) {
+        return switch (part) {
+            case "date" -> ev.text("DATE");
+            case "place" -> ev.text("PLAC");
             default -> ev.value().replace('\n', ' ');
         };
     }
 
-    /// Checks `requested` against the person as they are and, when the form
-    /// showed them, against what it showed (`seen`, by [Key#key]; a field
-    /// missing from it is not checked). `fields` are the plain-field changes
-    /// made with these: a first record they add can be followed by a second.
+    /// Checks `requested` against the record as it is and, when the form
+    /// showed it, against what it showed (`seen`, by [Key#key]; a field
+    /// missing from it is not checked). `plainAfter` holds the new values of
+    /// the plain fields changed with these: a first record they add can be
+    /// followed by a second. `writer` makes the plan from the event edits
+    /// ([RecordEdits#personEvents], [RecordEdits#familyEvents]).
     ///
     /// @throws Conflict if a requested field was changed meanwhile
     /// @throws IllegalArgumentException with a user-facing message
-    public static Result diff(Genealogy g, Person p, Map<String, String> seen, Map<Key, String> requested,
-                              List<PersonForm.Change> fields) {
+    public static <F> Result diff(Node rec, Fields<F> fields, boolean g7, Map<String, String> seen,
+                                  Map<Key<F>, String> requested, Map<F, String> plainAfter,
+                                  Function<List<RecordEdits.Op>, RecordEdits.Plan> writer) {
         if (requested.isEmpty()) return Result.NONE;
-        var rec = p.node();
-        boolean g7 = g.isGedcom7();
-        // tag → number → part → value
-        var byTag = new LinkedHashMap<String, TreeMap<Integer, Map<Key, String>>>();
+        // tag → number → field → value
+        var byTag = new LinkedHashMap<String, TreeMap<Integer, Map<Key<F>, String>>>();
         for (var e : requested.entrySet()) {
             var k = e.getKey();
-            var tag = PersonForm.recordedTag(rec, k.field());
-            if (tag == null) {
-                throw new IllegalArgumentException(k.key() + ": this record's christening (CHR) is its baptism; use baptism."
-                        + k.n() + (k.field().part == PersonForm.Field.Part.PLACE ? ".place" : ".date"));
-            }
+            var tag = fields.tag(rec, k.field());
+            if (tag == null) throw new IllegalArgumentException(fields.untagged(rec, k.field(), k.key(), k.n()));
             byTag.computeIfAbsent(tag, t -> new TreeMap<>()).computeIfAbsent(k.n(), n -> new LinkedHashMap<>()).put(k, e.getValue());
         }
 
@@ -146,8 +199,8 @@ public final class Numbered {
             var tag = t.getKey();
             var all = recorded(rec, tag);
             int count = all.size();
-            boolean firstAdded = count == 0 && fields.stream()
-                    .anyMatch(c -> tag.equals(PersonForm.recordedTag(rec, c.field())) && !c.after().isEmpty());
+            boolean firstAdded = count == 0 && plainAfter.entrySet().stream()
+                    .anyMatch(e -> tag.equals(fields.tag(rec, e.getKey())) && !e.getValue().isEmpty());
             int next = Math.max(count, firstAdded ? 1 : 0) + 1;
             for (var byNumber : t.getValue().entrySet()) {
                 int n = byNumber.getKey();
@@ -161,20 +214,20 @@ public final class Numbered {
                         if (!v.isEmpty()) wanted.put(e.getKey().part(), v);
                     }
                     if (wanted.isEmpty()) continue; // an empty new line adds nothing
-                    var noun = parts.keySet().iterator().next().field().noun();
+                    var first = parts.keySet().iterator().next();
+                    var noun = first.noun();
                     if (next == 1) {
                         throw new IllegalArgumentException(noun + "." + n + ": there is no " + noun + " yet; set "
-                                + noun + (parts.keySet().iterator().next().field().isAttribute() ? "" : ".date or " + noun + ".place")
-                                + " first");
+                                + noun + (first.part().equals("value") ? "" : ".date or " + noun + ".place") + " first");
                     }
                     if (n != next) {
                         throw new IllegalArgumentException(noun + "." + n + ": " + (next - 1) + " recorded, so the next one is "
                                 + noun + "." + next);
                     }
                     next++;
-                    for (var e : parts.entrySet()) {
-                        var v = wanted.get(e.getKey().part());
-                        if (v != null) changes.add(new Change(e.getKey().key(), "", v));
+                    for (var k : parts.keySet()) {
+                        var v = wanted.get(k.part());
+                        if (v != null) changes.add(new Change(k.key(), "", v));
                     }
                     ops.add(new RecordEdits.Op.Add(tag, wanted));
                 }
@@ -184,11 +237,11 @@ public final class Numbered {
             throw new Conflict("changed elsewhere meanwhile: " + String.join("; ", stale) + "; nothing was applied");
         }
         if (ops.isEmpty()) return Result.NONE;
-        return new Result(changes, RecordEdits.personEvents(g, p, ops));
+        return new Result(changes, writer.apply(ops));
     }
 
-    private static void edit(Node ev, String ref, Map<Key, String> parts, Map<String, String> seen, boolean g7,
-                             List<Change> changes, List<RecordEdits.Op> ops, List<String> stale) {
+    private static <F> void edit(Node ev, String ref, Map<Key<F>, String> parts, Map<String, String> seen, boolean g7,
+                                 List<Change> changes, List<RecordEdits.Op> ops, List<String> stale) {
         var now = RecordEdits.eventParts(ev);
         var set = new LinkedHashMap<String, String>();
         var rows = new ArrayList<Change>();
@@ -209,9 +262,9 @@ public final class Numbered {
         var after = new LinkedHashMap<>(now);
         after.putAll(set);
         var key = parts.keySet().iterator().next();
-        var noun = key.field().noun() + "." + key.n();
+        var noun = key.noun() + "." + key.n();
         boolean empty;
-        if (key.field().isAttribute()) {
+        if (key.part().equals("value")) {
             empty = after.get("value").isEmpty();
             if (empty && !ev.children().isEmpty()) {
                 throw new IllegalArgumentException("can't remove the " + noun
@@ -225,9 +278,9 @@ public final class Numbered {
         ops.add(empty ? new RecordEdits.Op.Remove(ref, Map.of()) : new RecordEdits.Op.Edit(ref, Map.of(), set));
     }
 
-    private static String normalize(Key k, String value, String current, boolean g7) {
+    private static String normalize(Key<?> k, String value, String current, boolean g7) {
         var v = Records.clean(value);
-        return k.field().part == PersonForm.Field.Part.DATE ? Records.date(k.key(), v, current, g7) : v;
+        return k.part().equals("date") ? Records.date(k.key(), v, current, g7) : v;
     }
 
     private static String shown(String v) { return v.isEmpty() ? "empty" : "'" + v + "'"; }

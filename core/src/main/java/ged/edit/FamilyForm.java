@@ -3,6 +3,7 @@ package ged.edit;
 import ged.gedcom.Node;
 import ged.model.Family;
 import ged.model.Genealogy;
+import ged.text.Style;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -12,27 +13,78 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
-/// The editable view of a family: marriage, divorce and whether person pages
-/// hide it, as a `field: value` form like [PersonForm]. Who belongs to the family is changed with
+/// The editable view of a family: marriage, divorce, the rarer family events
+/// (engagement, banns, annulment, census…) and whether person pages hide it,
+/// as a `field: value` form like [PersonForm]. The rarer events are shown
+/// only when the family has them; a comment lists the others. Who belongs to the family is changed with
 /// `link` and `unlink`, not here; the form lists them as comments.
 public final class FamilyForm {
     private FamilyForm() {}
 
     public enum Field {
-        MARRIAGE_DATE("marriage.date"),
-        MARRIAGE_PLACE("marriage.place"),
-        DIVORCE_DATE("divorce.date"),
-        DIVORCE_PLACE("divorce.place"),
+        ENGAGEMENT_DATE("engagement.date", "ENGA", true, "engaged"),
+        ENGAGEMENT_PLACE("engagement.place", "ENGA", true),
+        BANNS_DATE("banns.date", "MARB", true, "marriage.banns"),
+        BANNS_PLACE("banns.place", "MARB", true),
+        CONTRACT_DATE("contract.date", "MARC", true, "marriage.contract"),
+        CONTRACT_PLACE("contract.place", "MARC", true),
+        LICENCE_DATE("licence.date", "MARL", true, "license", "marriage.licence", "marriage.license"),
+        LICENCE_PLACE("licence.place", "MARL", true),
+        SETTLEMENT_DATE("settlement.date", "MARS", true, "marriage.settlement"),
+        SETTLEMENT_PLACE("settlement.place", "MARS", true),
+        MARRIAGE_DATE("marriage.date", "MARR", false),
+        MARRIAGE_PLACE("marriage.place", "MARR", false),
+        FILING_DATE("filing.date", "DIVF", true, "divorce.filed", "divorcefiled", "divorce.filing"),
+        FILING_PLACE("filing.place", "DIVF", true),
+        DIVORCE_DATE("divorce.date", "DIV", false),
+        DIVORCE_PLACE("divorce.place", "DIV", false),
         DIVORCED("divorced"),
+        ANNULMENT_DATE("annulment.date", "ANUL", true, "annulled"),
+        ANNULMENT_PLACE("annulment.place", "ANUL", true),
+        CENSUS_DATE("census.date", "CENS", true),
+        CENSUS_PLACE("census.place", "CENS", true),
+        RESIDENCE_DATE("residence.date", "RESI", true),
+        RESIDENCE_PLACE("residence.place", "RESI", true),
         HIDDEN("hidden");
 
         public final String key;
+        /// The GEDCOM tag the field reads and writes, or null.
+        final String tag;
+        final boolean extra;
+        private final List<String> aliases;
 
         Field(String key) {
+            this(key, null, false);
+        }
+
+        Field(String key, String tag, boolean extra, String... aliases) {
             this.key = key;
+            this.tag = tag;
+            this.extra = extra;
+            this.aliases = List.of(aliases);
+        }
+
+        /// True for the rarer events, which the form shows only when the
+        /// family has them.
+        public boolean isExtra() { return extra; }
+
+        /// The GEDCOM tag the field reads and writes (`ENGA`), or null.
+        public String tag() { return tag; }
+
+        boolean isDate() { return tag != null && key.endsWith(".date"); }
+
+        boolean isPlace() { return tag != null && key.endsWith(".place"); }
+
+        /// The event the field belongs to: `engagement` for `engagement.date`.
+        public String noun() {
+            int dot = key.indexOf('.');
+            return dot < 0 ? key : key.substring(0, dot);
         }
 
         /// Accepts the form key plus a few natural aliases for `FIELD=VALUE`.
+        /// A rarer event also answers to its noun, its GEDCOM tag and its
+        /// verb (`engagement`, `enga`, `engaged` for the date;
+        /// `engagementplace`, `engaged.place` for the place).
         public static Optional<Field> parse(String name) {
             var n = name.strip().toLowerCase(Locale.ROOT).replace('_', '.').replace('-', '.');
             var alias = switch (n) {
@@ -40,10 +92,28 @@ public final class FamilyForm {
                 case "marriageplace", "married.place", "wedding.place" -> "marriage.place";
                 case "divorce", "div", "divorcedate" -> "divorce.date";
                 case "divorceplace" -> "divorce.place";
+                case "residence", "resi", "lived", "address" -> "residence.place";
                 case "hide", ".hide" -> "hidden";
                 default -> n;
             };
-            return Arrays.stream(values()).filter(f -> f.key.equals(alias)).findFirst();
+            var exact = Arrays.stream(values()).filter(f -> f.key.equals(alias)).findFirst();
+            if (exact.isPresent()) return exact;
+            var base = alias.replaceFirst("\\.date$", "");
+            var lead = Arrays.stream(values()).filter(f -> f.extra && f.isDate() && f.answersTo(base)).findFirst();
+            if (lead.isPresent() || !alias.endsWith("place")) return lead;
+            var event = alias.replaceFirst("\\.?place$", "");
+            return Arrays.stream(values()).filter(f -> f.extra && f.isDate() && f.answersTo(event)).findFirst()
+                    .map(f -> of(f.tag, false));
+        }
+
+        private boolean answersTo(String name) {
+            return noun().equals(name) || tag.toLowerCase(Locale.ROOT).equals(name) || aliases.contains(name);
+        }
+
+        /// The date (or with `place`, the place) field of `tag`.
+        static Field of(String tag, boolean date) {
+            return Arrays.stream(values()).filter(f -> tag.equals(f.tag) && (date ? f.isDate() : f.isPlace()))
+                    .findFirst().orElseThrow();
         }
     }
 
@@ -53,18 +123,30 @@ public final class FamilyForm {
     public static Map<Field, String> values(Family f) {
         var n = f.node();
         var v = new LinkedHashMap<Field, String>();
-        v.put(Field.MARRIAGE_DATE, n.first("MARR").map(m -> m.text("DATE")).orElse(""));
-        v.put(Field.MARRIAGE_PLACE, n.first("MARR").map(m -> m.text("PLAC")).orElse(""));
-        v.put(Field.DIVORCE_DATE, n.first("DIV").map(d -> d.text("DATE")).orElse(""));
-        v.put(Field.DIVORCE_PLACE, n.first("DIV").map(d -> d.text("PLAC")).orElse(""));
-        v.put(Field.DIVORCED, n.first("DIV").isPresent() ? "yes" : "no");
-        v.put(Field.HIDDEN, f.hidden() ? "yes" : "no");
+        for (var field : Field.values()) {
+            v.put(field, switch (field) {
+                case DIVORCED -> n.first("DIV").isPresent() ? "yes" : "no";
+                case HIDDEN -> f.hidden() ? "yes" : "no";
+                default -> n.first(field.tag).map(ev -> ev.text(field.isDate() ? "DATE" : "PLAC")).orElse("");
+            });
+        }
         return v;
     }
+
+    /// The family form's fields as [Numbered] sees them.
+    public static final Numbered.Fields<Field> NUMBERED = new Numbered.Fields<>() {
+        @Override public Optional<Field> parse(String name) { return Field.parse(name); }
+        @Override public List<Field> all() { return List.of(Field.values()); }
+        @Override public String key(Field f) { return f.key; }
+        @Override public String noun(Field f) { return f.noun(); }
+        @Override public String part(Field f) { return f.isDate() ? "date" : f.isPlace() ? "place" : null; }
+        @Override public String tag(Node rec, Field f) { return f.tag; }
+    };
 
     // ---- the text form ----------------------------------------------------
 
     public static String render(Genealogy g, Family f, String error) {
+        var rec = f.node();
         var sb = new StringBuilder(Records.errorBanner(error));
         sb.append("# Editing ").append(f.key()).append('\n');
         f.husband().flatMap(g::person).ifPresent(p -> sb.append("#   husband   ").append(p.key()).append("  ").append(p.label()).append('\n'));
@@ -83,16 +165,49 @@ public final class FamilyForm {
                 #             1850-06-12 and "12 june 1850" are converted for you
                 #   divorced  yes or no; a divorce date or place implies yes
                 #   hidden    yes or no; yes hides the family on person pages (saved as _HIDE Y)
-
+                #   more than one of a kind are numbered in file order: marriage.2.date
+                #             is the second marriage's; add a line with the next number
+                #             to add another, or empty one to remove it
                 """);
-        Field previous = null;
+        sb.append(addable(rec)).append('\n');
+        record Line(String key, String value, int group) {}
+        var lines = new ArrayList<Line>();
         for (var e : values(f).entrySet()) {
             var field = e.getKey();
-            if (previous == Field.MARRIAGE_PLACE) sb.append('\n');
-            sb.append(String.format("%-16s %s", field.key + ":", e.getValue()).stripTrailing()).append('\n');
-            previous = field;
+            if (field.extra && rec.first(field.tag).isEmpty()) continue;
+            lines.add(new Line(field.key, e.getValue(), group(field)));
+            Numbered.after(NUMBERED, rec, field).forEach((k, v) -> lines.add(new Line(k, v, group(field))));
+        }
+        int width = Math.max(16, lines.stream().mapToInt(l -> l.key.length() + 1).max().orElse(0));
+        Line previous = null;
+        for (var l : lines) {
+            if (previous != null && previous.group != l.group) sb.append('\n');
+            sb.append(String.format("%-" + width + "s %s", l.key + ":", l.value).stripTrailing()).append('\n');
+            previous = l;
         }
         return sb.toString();
+    }
+
+    /// Comment lines naming the rarer events the family doesn't have yet,
+    /// which can be added as new lines.
+    private static String addable(Node rec) {
+        var events = new ArrayList<String>();
+        for (var f : Field.values()) {
+            if (f.extra && f.isDate() && rec.first(f.tag).isEmpty()) events.add(f.noun());
+        }
+        if (events.isEmpty()) return "";
+        return "#   to add an event, add NAME.date: and NAME.place: lines for any of\n"
+                + Style.wrap(events, "#             ", 79) + "\n";
+    }
+
+    /// Before the marriage, the marriage, its end, and where the family lived.
+    private static int group(Field f) {
+        return switch (f) {
+            case FILING_DATE, FILING_PLACE, DIVORCE_DATE, DIVORCE_PLACE, DIVORCED, ANNULMENT_DATE, ANNULMENT_PLACE,
+                 HIDDEN -> 1;
+            case CENSUS_DATE, CENSUS_PLACE, RESIDENCE_DATE, RESIDENCE_PLACE -> 2;
+            default -> 0;
+        };
     }
 
     public static Map<Field, String> parse(String text) {
@@ -134,9 +249,8 @@ public final class FamilyForm {
             var field = e.getKey();
             var v = Records.clean(e.getValue());
             wanted.put(field, switch (field) {
-                case MARRIAGE_DATE, DIVORCE_DATE -> Records.date(field.key, v, current.get(field), gedcom7);
-                case MARRIAGE_PLACE, DIVORCE_PLACE -> v;
                 case DIVORCED, HIDDEN -> Records.yesNo(field.key, v);
+                default -> field.isDate() ? Records.date(field.key, v, current.get(field), gedcom7) : v;
             });
         }
 
@@ -165,7 +279,10 @@ public final class FamilyForm {
     /// Inserts a new event line where genealogy programs put it: engagement,
     /// banns and marriage after the partners, the rest after those, all
     /// before the children, notes and sources.
+    /// Another `tag` where there is one already goes after the last of them,
+    /// so the records of a kind stay in order.
     static Node create(Node rec, String tag) {
+        if (rec.first(tag).isPresent()) return rec.insertAfter(List.of(tag), tag, "");
         return switch (tag) {
             case "ENGA", "MARB", "MARC", "MARL", "MARS", "MARR" -> {
                 // in the order they happen: after the partners and the steps before this one
@@ -196,6 +313,12 @@ public final class FamilyForm {
         } else if (after.containsKey(Field.DIVORCE_DATE) || after.containsKey(Field.DIVORCE_PLACE) || "yes".equals(divorced)) {
             Records.event(rec, "DIV", n -> n.insertAfter(LEADING, "DIV", ""),
                     after.get(Field.DIVORCE_DATE), after.get(Field.DIVORCE_PLACE), true);
+        }
+        var done = new java.util.HashSet<>(List.of("MARR", "DIV"));
+        for (var field : Field.values()) {
+            if (field.tag == null || !after.containsKey(field) || !done.add(field.tag)) continue;
+            Records.event(rec, field.tag, n -> create(n, field.tag), after.get(Field.of(field.tag, true)),
+                    after.get(Field.of(field.tag, false)), false);
         }
         var hidden = after.get(Field.HIDDEN);
         if ("no".equals(hidden)) {
