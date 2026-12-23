@@ -23,7 +23,7 @@ class ViewsTest {
     }
 
     private static List<String> order(List<Event> events) {
-        return Views.chronological(events).stream()
+        return Event.chronological(events).stream()
                 .map(e -> e.type().isEmpty() ? e.tag() + ":" + e.date() : e.tag() + ":" + e.type() + ":" + e.date())
                 .toList();
     }

@@ -2,6 +2,8 @@ package ged.model;
 
 import ged.gedcom.Node;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /// A dated/placed fact on a person or family (birth, marriage, residence...).
@@ -50,5 +52,44 @@ public record Event(String tag, String type, GedDate date, String place, String 
 
     public boolean isEmpty() {
         return date.isEmpty() && place.isEmpty() && detail.isEmpty() && type.isEmpty();
+    }
+
+    /// Events in date order, as `show`, the web app and the desktop app list
+    /// them. Files list them in any order (often grouped by kind: all
+    /// residences, then the rest).
+    ///
+    /// - A less precise date ties with a more precise one it could be: `1979`
+    ///   keeps its place in the file next to `14 MAR 1979`.
+    /// - An undated event stays after the event before it in the file; an
+    ///   undated birth stays first.
+    ///
+    /// Each dated event carries the undated ones after it; the runs are then
+    /// insertion-sorted, which is stable and needs no total order.
+    public static List<Event> chronological(List<Event> events) {
+        var runs = new ArrayList<List<Event>>();
+        for (var e : events) {
+            boolean dated = e.date().hasYear();
+            if (runs.isEmpty() || dated || e.tag().equals("BIRT")) runs.add(new ArrayList<>());
+            runs.getLast().add(e);
+        }
+        var sorted = new ArrayList<List<Event>>();
+        for (var run : runs) {
+            int at = sorted.size();
+            var d = run.getFirst().date();
+            if (!d.hasYear() && run.getFirst().tag().equals("BIRT")) at = 0;
+            else if (d.hasYear()) while (at > 0 && after(sorted.get(at - 1).getFirst().date(), d)) at--;
+            sorted.add(at, run);
+        }
+        return sorted.stream().flatMap(List::stream).toList();
+    }
+
+    /// Whether `a` is surely later than `b`; an undated `a` (a leading run) never is.
+    private static boolean after(GedDate a, GedDate b) {
+        if (!a.hasYear()) return false;
+        if (a.astronomicalYear() != b.astronomicalYear()) return a.astronomicalYear() > b.astronomicalYear();
+        if (a.month() == 0 || b.month() == 0 || a.month() == b.month()) {
+            return a.month() != 0 && a.month() == b.month() && a.day() != 0 && b.day() != 0 && a.day() > b.day();
+        }
+        return a.month() > b.month();
     }
 }

@@ -81,7 +81,7 @@ final class Views {
                     "fields", parts);
         }).toList());
         out.put("nicknames", p.nicknames());
-        out.put("events", chronological(p.events()).stream().map(e -> event(e, p.node())).toList());
+        out.put("events", Event.chronological(p.events()).stream().map(e -> event(e, p.node())).toList());
 
         var parents = new ArrayList<Map<String, Object>>();
         for (var f : g.familiesAsChild(p)) {
@@ -145,44 +145,6 @@ final class Views {
             });
         }
         return out;
-    }
-
-    /// Events in date order, as a timeline shows them. Files list them in any
-    /// order (often grouped by kind: all residences, then the rest).
-    ///
-    /// - A less precise date ties with a more precise one it could be: `1979`
-    ///   keeps its place in the file next to `14 MAR 1979`.
-    /// - An undated event stays after the event before it in the file; an
-    ///   undated birth stays first.
-    ///
-    /// Each dated event carries the undated ones after it; the runs are then
-    /// insertion-sorted, which is stable and needs no total order.
-    static List<Event> chronological(List<Event> events) {
-        var runs = new ArrayList<List<Event>>();
-        for (var e : events) {
-            boolean dated = e.date().hasYear();
-            if (runs.isEmpty() || dated || e.tag().equals("BIRT")) runs.add(new ArrayList<>());
-            runs.getLast().add(e);
-        }
-        var sorted = new ArrayList<List<Event>>();
-        for (var run : runs) {
-            int at = sorted.size();
-            var d = run.getFirst().date();
-            if (!d.hasYear() && run.getFirst().tag().equals("BIRT")) at = 0;
-            else if (d.hasYear()) while (at > 0 && after(sorted.get(at - 1).getFirst().date(), d)) at--;
-            sorted.add(at, run);
-        }
-        return sorted.stream().flatMap(List::stream).toList();
-    }
-
-    /// Whether `a` is surely later than `b`; an undated `a` (a leading run) never is.
-    private static boolean after(GedDate a, GedDate b) {
-        if (!a.hasYear()) return false;
-        if (a.astronomicalYear() != b.astronomicalYear()) return a.astronomicalYear() > b.astronomicalYear();
-        if (a.month() == 0 || b.month() == 0 || a.month() == b.month()) {
-            return a.month() != 0 && a.month() == b.month() && a.day() != 0 && b.day() != 0 && a.day() > b.day();
-        }
-        return a.month() > b.month();
     }
 
     /// An event of `rec`, with what an edit form needs: its `ref`, its
@@ -270,7 +232,7 @@ final class Views {
         out.put("husband", summary(f.husband()));
         out.put("wife", summary(f.wife()));
         out.put("children", f.children().stream().flatMap(c -> g.person(c).stream()).map(this::summary).toList());
-        out.put("events", chronological(f.events()).stream().map(e -> event(e, f.node())).toList());
+        out.put("events", Event.chronological(f.events()).stream().map(e -> event(e, f.node())).toList());
         out.put("notes", notes(f.node()));
         out.put("noteItems", noteItems(f.node()));
         out.put("records", cited(f.node()));
