@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 
 /// The second and later events and facts of a kind in a person's or a
 /// family's form: `residence.2.place`, `census.3.date`, `occupation.2`,
-/// `marriage.2.date`. `NOUN.N` is the N-th line recorded with the field's
+/// `marriage.2.date`, `event.2.type`. `NOUN.N` is the N-th line recorded with the field's
 /// tag, in file order; `NOUN.1` is the plain field (`residence.1.place` is
 /// `residence.place`).
 ///
@@ -36,8 +36,8 @@ public final class Numbered {
         String key(F f);
         /// The event or fact the field belongs to: `census` for `census.date`.
         String noun(F f);
-        /// `date`, `place` or `value` (a fact's text); null for a field that is
-        /// no part of an event or fact (a name, `deceased`).
+        /// `type`, `date`, `place` or `value` (a fact's text); null for a field
+        /// that is no part of an event or fact (a name, `deceased`).
         String part(F f);
         /// The tag of the field's records on `rec`, or null where it has none
         /// of its own.
@@ -64,7 +64,7 @@ public final class Numbered {
         public boolean isEmpty() { return changes.isEmpty(); }
     }
 
-    private static final Pattern NUMBERED = Pattern.compile("(.+?)\\.?(\\d{1,4})(?:\\.(date|place))?");
+    private static final Pattern NUMBERED = Pattern.compile("(.+?)\\.?(\\d{1,4})(?:\\.(date|place|type))?");
 
     /// Reads `residence.2.place`, `occupation.2`, `census.3` (the date, as
     /// `census` is) and the aliases the plain fields take (`emigrated.2`).
@@ -138,32 +138,26 @@ public final class Numbered {
 
     /// The numbered lines that follow the field `last` in the form: where it
     /// ends its kind (an event's place, a fact), every later record of the
-    /// kind, date and place together (`residence.2.date`, `residence.2.place`).
+    /// kind, its fields together (`residence.2.date`, `residence.2.place`).
     static <F> Map<String, String> after(Fields<F> fields, Node rec, F last) {
-        var part = fields.part(last);
-        if ("value".equals(part)) return values(fields, rec, last);
-        if (!"place".equals(part)) return Map.of();
         var tag = fields.tag(rec, last);
-        var date = fields.all().stream()
-                .filter(f -> "date".equals(fields.part(f)) && fields.noun(f).equals(fields.noun(last)) && tag != null
-                        && tag.equals(fields.tag(rec, f)))
-                .findFirst();
-        var dates = date.map(d -> values(fields, rec, d)).orElse(Map.of()).entrySet().iterator();
-        var places = values(fields, rec, last).entrySet().iterator();
+        if (fields.part(last) == null || tag == null) return Map.of();
+        var kind = fields.all().stream()
+                .filter(f -> fields.part(f) != null && fields.noun(f).equals(fields.noun(last)) && tag.equals(fields.tag(rec, f)))
+                .toList();
+        if (!kind.get(kind.size() - 1).equals(last)) return Map.of();
+        var all = recorded(rec, tag);
         var out = new LinkedHashMap<String, String>();
-        while (places.hasNext()) {
-            if (dates.hasNext()) {
-                var d = dates.next();
-                out.put(d.getKey(), d.getValue());
-            }
-            var pl = places.next();
-            out.put(pl.getKey(), pl.getValue());
+        for (int i = 1; i < all.size(); i++) {
+            for (var f : kind) out.put(key(fields, f, i + 1).key(), part(all.get(i), fields.part(f)));
         }
         return out;
     }
 
-    private static String part(Node ev, String part) {
+    /// An event's or fact's `type`, `date`, `place` or `value`.
+    static String part(Node ev, String part) {
         return switch (part) {
+            case "type" -> ev.text("TYPE");
             case "date" -> ev.text("DATE");
             case "place" -> ev.text("PLAC");
             default -> ev.value().replace('\n', ' ');
@@ -217,13 +211,15 @@ public final class Numbered {
                     var first = parts.keySet().iterator().next();
                     var noun = first.noun();
                     if (next == 1) {
-                        throw new IllegalArgumentException(noun + "." + n + ": there is no " + noun + " yet; set "
-                                + noun + (first.part().equals("value") ? "" : ".date or " + noun + ".place") + " first");
+                        var set = Typed.is(tag) ? noun + ".type and " + (tag.equals("FACT") ? noun : noun + ".date")
+                                : noun + (first.part().equals("value") ? "" : ".date or " + noun + ".place");
+                        throw new IllegalArgumentException(noun + "." + n + ": there is no " + noun + " yet; set " + set + " first");
                     }
                     if (n != next) {
                         throw new IllegalArgumentException(noun + "." + n + ": " + (next - 1) + " recorded, so the next one is "
                                 + noun + "." + next);
                     }
+                    if (Typed.is(tag)) Typed.check(tag, noun + "." + n, wanted, null);
                     next++;
                     for (var k : parts.keySet()) {
                         var v = wanted.get(k.part());
@@ -264,7 +260,9 @@ public final class Numbered {
         var key = parts.keySet().iterator().next();
         var noun = key.noun() + "." + key.n();
         boolean empty;
-        if (key.part().equals("value")) {
+        if (Typed.is(ev.tag())) {
+            empty = Typed.check(ev.tag(), noun, after, ev);
+        } else if (key.part().equals("value")) {
             empty = after.get("value").isEmpty();
             if (empty && !ev.children().isEmpty()) {
                 throw new IllegalArgumentException("can't remove the " + noun

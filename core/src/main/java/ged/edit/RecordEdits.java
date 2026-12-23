@@ -212,7 +212,7 @@ public final class RecordEdits {
     }
 
     /// Writes parts in GEDCOM's order (`TYPE`, `DATE`, `PLAC`), keeping other sub-lines.
-    private static void setParts(Node ev, Map<String, String> parts) {
+    static void setParts(Node ev, Map<String, String> parts) {
         if (parts.containsKey("type")) line(ev, "TYPE", parts.get("type"), 0);
         if (parts.containsKey("date")) line(ev, "DATE", parts.get("date"), ev.first("TYPE").isPresent() ? 1 : 0);
         if (parts.containsKey("place")) {

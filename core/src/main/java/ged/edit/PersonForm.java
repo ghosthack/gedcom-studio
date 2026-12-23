@@ -68,6 +68,10 @@ public final class PersonForm {
         WILL_PLACE("will.place", "WILL", true),
         PROBATE_DATE("probate.date", "PROB", true, "probated"),
         PROBATE_PLACE("probate.place", "PROB", true),
+        /// Any other event, which names itself in a `TYPE` ([Typed]).
+        EVENT_TYPE("event.type", "EVEN", true),
+        EVENT_DATE("event.date", "EVEN", true, "even"),
+        EVENT_PLACE("event.place", "EVEN", true),
         DEATH_DATE("death.date", "DEAT", false),
         DEATH_PLACE("death.place", "DEAT", false),
         BURIAL_DATE("burial.date", "BURI", false),
@@ -80,13 +84,16 @@ public final class PersonForm {
         RELIGION("religion", "RELI", true, "faith"),
         TITLE("title", "TITL", true),
         NATIONALITY("nationality", "NATI", true, "citizenship"),
+        /// Any other fact, which names itself in a `TYPE` ([Typed]).
+        FACT_TYPE("fact.type", "FACT", true),
+        FACT("fact", "FACT", true),
         RESIDENCE_DATE("residence.date", "RESI", false),
         RESIDENCE_PLACE("residence.place", "RESI", false);
 
         /// What a tagged field holds: an event's date or place, or an
-        /// attribute's value (`1 OCCU Sailor`). Name, sex and deceased are
-        /// `OTHER`.
-        enum Part { DATE, PLACE, VALUE, OTHER }
+        /// attribute's value (`1 OCCU Sailor`); a generic event's or fact's
+        /// type. Name, sex and deceased are `OTHER`.
+        enum Part { TYPE, DATE, PLACE, VALUE, OTHER }
 
         public final String key;
         /// The GEDCOM tag the field reads and writes, or null.
@@ -104,7 +111,8 @@ public final class PersonForm {
             this.tag = tag;
             this.extra = extra;
             this.part = tag == null ? Part.OTHER
-                    : key.endsWith(".date") ? Part.DATE : key.endsWith(".place") ? Part.PLACE : Part.VALUE;
+                    : key.endsWith(".type") ? Part.TYPE : key.endsWith(".date") ? Part.DATE
+                    : key.endsWith(".place") ? Part.PLACE : Part.VALUE;
             this.aliases = List.of(aliases);
         }
 
@@ -152,7 +160,8 @@ public final class PersonForm {
             var exact = Arrays.stream(values()).filter(f -> f.key.equals(alias)).findFirst();
             if (exact.isPresent()) return exact;
             var base = alias.replaceFirst("\\.date$", "");
-            var lead = Arrays.stream(values()).filter(f -> f.extra && f.part != Part.PLACE && f.answersTo(base)).findFirst();
+            var lead = Arrays.stream(values())
+                    .filter(f -> f.extra && f.part != Part.PLACE && f.part != Part.TYPE && f.answersTo(base)).findFirst();
             if (lead.isPresent() || !alias.endsWith("place")) return lead;
             var event = alias.replaceFirst("\\.?place$", "");
             return Arrays.stream(values()).filter(f -> f.extra && f.part == Part.DATE && f.answersTo(event)).findFirst()
@@ -185,11 +194,7 @@ public final class PersonForm {
             case SUFFIX -> p.name().suffix();
             case SEX -> p.sex() == Person.Sex.UNKNOWN ? "U" : p.sex().code;
             case DECEASED -> p.isDeceased() ? "yes" : "no";
-            default -> recorded(p.node(), f).map(ev -> switch (f.part) {
-                case DATE -> ev.text("DATE");
-                case PLACE -> ev.text("PLAC");
-                default -> ev.value().replace('\n', ' ');
-            }).orElse("");
+            default -> recorded(p.node(), f).map(ev -> Numbered.part(ev, NUMBERED.part(f))).orElse("");
         };
     }
 
@@ -222,6 +227,7 @@ public final class PersonForm {
         @Override public String noun(Field f) { return f.noun(); }
         @Override public String part(Field f) {
             return switch (f.part) {
+                case TYPE -> "type";
                 case DATE -> "date";
                 case PLACE -> "place";
                 case VALUE -> "value";
@@ -300,7 +306,7 @@ public final class PersonForm {
         var events = new ArrayList<String>();
         var attributes = new ArrayList<String>();
         for (var f : Field.values()) {
-            if (!f.extra || f.part == Field.Part.PLACE || shown(rec, f)) continue;
+            if (!f.extra || f.part == Field.Part.PLACE || Typed.is(f.tag) || shown(rec, f)) continue;
             if (f == Field.CHRISTENING_DATE && christeningIsBaptism(rec)) continue; // it's the baptism here
             (f.isAttribute() ? attributes : events).add(f.noun());
         }
@@ -313,6 +319,7 @@ public final class PersonForm {
             sb.append("#   to add a fact, add a NAME: line for any of\n")
                     .append(Style.wrap(attributes, "#             ", 79)).append('\n');
         }
+        sb.append(Typed.addable(rec));
         return sb.toString();
     }
 
@@ -322,7 +329,7 @@ public final class PersonForm {
             case BIRTH_DATE, BIRTH_PLACE, BAPTISM_DATE, BAPTISM_PLACE, CHRISTENING_DATE, CHRISTENING_PLACE,
                  ADOPTION_DATE, ADOPTION_PLACE -> 1;
             case DEATH_DATE, DEATH_PLACE, BURIAL_DATE, BURIAL_PLACE, CREMATION_DATE, CREMATION_PLACE, DECEASED -> 3;
-            case OCCUPATION, EDUCATION, RELIGION, TITLE, NATIONALITY, RESIDENCE_DATE, RESIDENCE_PLACE -> 4;
+            case OCCUPATION, EDUCATION, RELIGION, TITLE, NATIONALITY, FACT_TYPE, FACT, RESIDENCE_DATE, RESIDENCE_PLACE -> 4;
             default -> 2; // the events of a life
         };
     }
@@ -400,11 +407,19 @@ public final class PersonForm {
         }
 
         for (var f : Field.values()) {
-            if (f.isAttribute() && wanted.get(f).isEmpty() && !current.get(f).isEmpty()
+            if (f.isAttribute() && !Typed.is(f.tag) && wanted.get(f).isEmpty() && !current.get(f).isEmpty()
                     && !n.first(f.tag).orElseThrow().children().isEmpty()) {
                 throw new IllegalArgumentException("can't remove the " + f.key
                         + ": it has a date, place, sources or notes; edit the file directly");
             }
+        }
+
+        for (var tag : List.of("EVEN", "FACT")) {
+            var parts = new LinkedHashMap<String, String>();
+            for (var f : Field.values()) {
+                if (tag.equals(f.tag) && requested.containsKey(f)) parts.put(NUMBERED.part(f), wanted.get(f));
+            }
+            if (!parts.isEmpty()) Typed.check(n, tag, tag.equals("EVEN") ? "event" : "fact", parts);
         }
 
         var changes = new ArrayList<Change>();
@@ -511,7 +526,13 @@ public final class PersonForm {
         var done = new HashSet<>(SPECIAL_TAGS);
         for (var f : Field.values()) {
             if (f.tag == null || !after.containsKey(f) || !done.add(f.tag)) continue;
-            if (f.isAttribute()) {
+            if (Typed.is(f.tag)) {
+                var changed = new LinkedHashMap<String, String>();
+                for (var t : Field.values()) {
+                    if (f.tag.equals(t.tag) && after.containsKey(t)) changed.put(NUMBERED.part(t), after.get(t));
+                }
+                Typed.apply(rec, f.tag, changed, r -> create(r, f.tag, ""));
+            } else if (f.isAttribute()) {
                 attribute(rec, f.tag, after.get(f));
             } else {
                 Records.event(rec, f.tag, n -> create(n, f.tag, ""), after.get(Field.of(f.tag, Field.Part.DATE)),
@@ -551,7 +572,7 @@ public final class PersonForm {
             case "BURI" -> afterOrTrailing(rec, List.of("DEAT"), tag, value);
             case "CREM" -> afterOrTrailing(rec, List.of("DEAT", "BURI"), tag, value);
             case "PROB" -> afterOrTrailing(rec, List.of("DEAT", "BURI", "CREM"), tag, value);
-            case "OCCU", "EDUC", "RELI", "TITL", "NATI", "RESI" -> rec.insertBefore(TRAILING_TAGS, tag, value);
+            case "OCCU", "EDUC", "RELI", "TITL", "NATI", "FACT", "RESI" -> rec.insertBefore(TRAILING_TAGS, tag, value);
             default -> rec.insertBefore(BEFORE_DEATH, tag, value);
         };
     }

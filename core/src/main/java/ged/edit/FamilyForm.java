@@ -45,6 +45,12 @@ public final class FamilyForm {
         CENSUS_PLACE("census.place", "CENS", true),
         RESIDENCE_DATE("residence.date", "RESI", true),
         RESIDENCE_PLACE("residence.place", "RESI", true),
+        /// Any other event or fact, which names itself in a `TYPE` ([Typed]).
+        EVENT_TYPE("event.type", "EVEN", true),
+        EVENT_DATE("event.date", "EVEN", true, "even"),
+        EVENT_PLACE("event.place", "EVEN", true),
+        FACT_TYPE("fact.type", "FACT", true),
+        FACT("fact", "FACT", true),
         HIDDEN("hidden");
 
         public final String key;
@@ -74,6 +80,13 @@ public final class FamilyForm {
         boolean isDate() { return tag != null && key.endsWith(".date"); }
 
         boolean isPlace() { return tag != null && key.endsWith(".place"); }
+
+        /// `type`, `date`, `place` or `value` (a fact's); null for `divorced` and `hidden`.
+        String part() {
+            if (tag == null) return null;
+            if (key.endsWith(".type")) return "type";
+            return isDate() ? "date" : isPlace() ? "place" : "value";
+        }
 
         /// The event the field belongs to: `engagement` for `engagement.date`.
         public String noun() {
@@ -127,7 +140,7 @@ public final class FamilyForm {
             v.put(field, switch (field) {
                 case DIVORCED -> n.first("DIV").isPresent() ? "yes" : "no";
                 case HIDDEN -> f.hidden() ? "yes" : "no";
-                default -> n.first(field.tag).map(ev -> ev.text(field.isDate() ? "DATE" : "PLAC")).orElse("");
+                default -> n.first(field.tag).map(ev -> Numbered.part(ev, field.part())).orElse("");
             });
         }
         return v;
@@ -139,7 +152,7 @@ public final class FamilyForm {
         @Override public List<Field> all() { return List.of(Field.values()); }
         @Override public String key(Field f) { return f.key; }
         @Override public String noun(Field f) { return f.noun(); }
-        @Override public String part(Field f) { return f.isDate() ? "date" : f.isPlace() ? "place" : null; }
+        @Override public String part(Field f) { return f.part(); }
         @Override public String tag(Node rec, Field f) { return f.tag; }
     };
 
@@ -193,11 +206,14 @@ public final class FamilyForm {
     private static String addable(Node rec) {
         var events = new ArrayList<String>();
         for (var f : Field.values()) {
-            if (f.extra && f.isDate() && rec.first(f.tag).isEmpty()) events.add(f.noun());
+            if (f.extra && f.isDate() && !Typed.is(f.tag) && rec.first(f.tag).isEmpty()) events.add(f.noun());
         }
-        if (events.isEmpty()) return "";
-        return "#   to add an event, add NAME.date: and NAME.place: lines for any of\n"
-                + Style.wrap(events, "#             ", 79) + "\n";
+        var sb = new StringBuilder();
+        if (!events.isEmpty()) {
+            sb.append("#   to add an event, add NAME.date: and NAME.place: lines for any of\n")
+                    .append(Style.wrap(events, "#             ", 79)).append('\n');
+        }
+        return sb.append(Typed.addable(rec)).toString();
     }
 
     /// Before the marriage, the marriage, its end, and where the family lived.
@@ -205,7 +221,8 @@ public final class FamilyForm {
         return switch (f) {
             case FILING_DATE, FILING_PLACE, DIVORCE_DATE, DIVORCE_PLACE, DIVORCED, ANNULMENT_DATE, ANNULMENT_PLACE,
                  HIDDEN -> 1;
-            case CENSUS_DATE, CENSUS_PLACE, RESIDENCE_DATE, RESIDENCE_PLACE -> 2;
+            case CENSUS_DATE, CENSUS_PLACE, RESIDENCE_DATE, RESIDENCE_PLACE, EVENT_TYPE, EVENT_DATE, EVENT_PLACE,
+                 FACT_TYPE, FACT -> 2;
             default -> 0;
         };
     }
@@ -265,6 +282,13 @@ public final class FamilyForm {
                 throw new IllegalArgumentException("can't remove the divorce: its record has sources or notes; edit the file directly");
             }
         }
+        for (var tag : List.of("EVEN", "FACT")) {
+            var parts = new LinkedHashMap<String, String>();
+            for (var field : Field.values()) {
+                if (tag.equals(field.tag) && requested.containsKey(field)) parts.put(field.part(), wanted.get(field));
+            }
+            if (!parts.isEmpty()) Typed.check(f.node(), tag, tag.equals("EVEN") ? "event" : "fact", parts);
+        }
         var changes = new ArrayList<Change>();
         for (var field : Field.values()) {
             if (!wanted.get(field).equals(current.get(field))) changes.add(new Change(field, current.get(field), wanted.get(field)));
@@ -317,6 +341,14 @@ public final class FamilyForm {
         var done = new java.util.HashSet<>(List.of("MARR", "DIV"));
         for (var field : Field.values()) {
             if (field.tag == null || !after.containsKey(field) || !done.add(field.tag)) continue;
+            if (Typed.is(field.tag)) {
+                var changed = new LinkedHashMap<String, String>();
+                for (var t : Field.values()) {
+                    if (field.tag.equals(t.tag) && after.containsKey(t)) changed.put(t.part(), after.get(t));
+                }
+                Typed.apply(rec, field.tag, changed, r -> create(r, field.tag));
+                continue;
+            }
             Records.event(rec, field.tag, n -> create(n, field.tag), after.get(Field.of(field.tag, true)),
                     after.get(Field.of(field.tag, false)), false);
         }

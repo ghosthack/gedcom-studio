@@ -48,6 +48,7 @@ final class EditCommand implements Command {
                   edit census.date=1881 census.place=London religion=Methodist
                   edit emigrated=1890 cremated=1950
                   edit residence.2.place=Paris occupation.2=Teacher
+                  edit event.type="First communion" event.date=1862 fact.type="Eye colour" fact=Blue
                   edit surname=Rossi given="Maria Luisa"
                   edit families/F4 married="12 jun 1870" marriage.place=Roma
                   edit @F2@ divorced=yes hidden=yes
@@ -71,6 +72,10 @@ final class EditCommand implements Command {
                 the second occupation. The next number adds one (residence.3.place=Lyon
                 when there are two); emptying a fact, or an event's date and place,
                 removes it.
+                Any other event or fact names itself in a type: event.type, event.date
+                and event.place ("First communion"); fact.type and fact, its value
+                ("Eye colour", Blue). They are numbered too (event.2.type), for a
+                family as for a person; emptying all of one's fields removes it.
                 Family fields: %s
                   aliases: married, wedding, marriageplace, divorce, divorceplace, hide
                 More family events, each as NAME.date and NAME.place (engagement.date=1869):
@@ -81,12 +86,17 @@ final class EditCommand implements Command {
                 Dates: %s
                 """.formatted(
                 Style.wrap(personFields(f -> !f.isExtra(), false), "  ", 76),
-                Style.wrap(personFields(f -> f.isExtra() && !f.isAttribute(), true), "  ", 76),
-                Style.wrap(personFields(f -> f.isExtra() && f.isAttribute(), true), "  ", 76),
+                Style.wrap(personFields(f -> f.isExtra() && !f.isAttribute() && !typed(f.tag()), true), "  ", 76),
+                Style.wrap(personFields(f -> f.isExtra() && f.isAttribute() && !typed(f.tag()), true), "  ", 76),
                 Arrays.stream(FamilyForm.Field.values()).filter(f -> !f.isExtra()).map(f -> f.key).collect(Collectors.joining(", ")),
-                Style.wrap(Arrays.stream(FamilyForm.Field.values()).filter(FamilyForm.Field::isExtra)
+                Style.wrap(Arrays.stream(FamilyForm.Field.values()).filter(f -> f.isExtra() && !typed(f.tag()))
                         .map(FamilyForm.Field::noun).distinct().toList(), "  ", 76),
                 ged.model.GedDate.EXAMPLES);
+    }
+
+    /// The generic event and fact, which the help explains apart.
+    private static boolean typed(String tag) {
+        return "EVEN".equals(tag) || "FACT".equals(tag);
     }
 
     /// Person field keys, or with `nouns` each event's name once.

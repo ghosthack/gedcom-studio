@@ -290,6 +290,12 @@ happen, the rest after the marriage. Repeats are numbered as for a person
   a gap is refused. Emptying a numbered fact removes it; emptying an event's
   date and place removes it too, unless it has sources or notes, which are
   kept under a bare `RESI Y`. `NOUN.1` is the plain field.
+- **Any other event or fact** (GEDCOM's `EVEN` and `FACT`) names itself in
+  a type: `event.type="First communion" event.date=1862 event.place=Genova`,
+  or `fact.type="Eye colour" fact=Blue`. A type is required, and a fact
+  needs a value too. They are numbered like the rest (`event.2.type`), for
+  a family as for a person, and emptying all of one's fields removes it,
+  unless it has sources or notes (or, for a fact, a date or place).
 - **Baptism** is written as `BAPM`, unless the person's record already uses
   `CHR` (christening) for it; `christening` is a separate field only when
   the record has both. An occupation with a date, place, sources or notes
@@ -516,8 +522,7 @@ As a Maven dependency (after `mvn install` here):
 
 ## Not (yet) supported
 
-In the shell, custom `EVEN` and `FACT` records (the web and desktop apps
-edit them); and export/convert from the JS version.
+Export/convert from the JS version.
 
 The web and desktop apps have limits of their own: repositories
 and submitters are shown only as text where a source names them, and the
