@@ -167,7 +167,7 @@ test.describe('birth and death', () => {
     const born = eventRow(page, 'Born');
     await expect(born.locator('.event-year')).toHaveText('1978');
     await expect(born.locator('.event-date')).toHaveText('about 1978');
-    await expect(born.locator('.event-place')).toHaveText('Cuenca, Spain');
+    await expect(born.locator('.event-place')).toHaveText('Place of birth: Cuenca, Spain');
 
     d = await edit(page);
     await expect(d.getByRole('textbox', { name: 'Born date' })).toHaveValue('ABT 1978');
@@ -207,7 +207,7 @@ test.describe('birth and death', () => {
     const died = eventRow(page, 'Died');
     await expect(died.locator('.event-year')).toHaveText('2020');
     await expect(died.locator('.event-date')).toHaveText('3 Mar 2020');
-    await expect(died.locator('.event-place')).toHaveText('Castilla');
+    await expect(died.locator('.event-place')).toHaveText('Place of death: Castilla');
     // last in the timeline: after the undated occupation that follows the residence
     await expect(page.locator('main ol.timeline > li').last()).toContainText('Died');
 

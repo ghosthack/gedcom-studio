@@ -188,13 +188,24 @@ final class PersonView {
             body.add(titleRow);
             var detail = new ArrayList<String>();
             if (!e.date().isBlank()) detail.add(e.date());
-            if (!e.place().isBlank()) detail.add(e.place());
+            if (!e.place().isBlank()) detail.add(place(e));
             if (!detail.isEmpty()) {
                 var d = Ui.paragraph(String.join("  ·  ", detail));
                 d.setForeground(Ui.muted());
                 body.add(d);
             }
             add(body, BorderLayout.CENTER);
+        }
+
+        /// Where a birth, death or burial happened says so, as a residence's
+        /// address may sit beside it.
+        static String place(Model.Event e) {
+            return switch (e.tag()) {
+                case "BIRT" -> "Place of birth: " + e.place();
+                case "DEAT" -> "Place of death: " + e.place();
+                case "BURI" -> "Place of burial: " + e.place();
+                default -> e.place();
+            };
         }
 
         static String age(Model.Event e, Integer born) {

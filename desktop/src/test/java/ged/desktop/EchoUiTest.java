@@ -309,7 +309,7 @@ class EchoUiTest {
         assertTrue(span.contains("1978") && span.contains("2030"), span);
         eventually(() -> {
             assertTrue(texts().contains(span + "   ·   Male   ·   I0"), texts().toString());
-            assertEquals(List.of("1978 | Born |  | 1978  ·  Segovia", "2005 | Occupation: Técnico | age 27 | 2005", "2030 | Died | aged 52 | 2030  ·  La Plata"),
+            assertEquals(List.of("1978 | Born |  | 1978  ·  Place of birth: Segovia", "2005 | Occupation: Técnico | age 27 | 2005", "2030 | Died | aged 52 | 2030  ·  Place of death: La Plata"),
                     timeline());
         });
         eventually(() -> assertTrue(sidebarRows().contains("Tomás Iker Fábregas | " + span + " | I0"), sidebarRows().toString()));
@@ -402,7 +402,7 @@ class EchoUiTest {
         });
         closed(form);
         eventually(() -> assertEquals(List.of(
-                "1979 | Born |  | 14 MAR 1979  ·  Segovia",
+                "1979 | Born |  | 14 MAR 1979  ·  Place of birth: Segovia",
                 "1988 | Event (First communion) | age 9 | OCT 1988",
                 "1995 | Occupation: Ingeniero (Química) | age 16 | 1995  ·  Castilla"), timeline()));
         var again = editPerson("I0");

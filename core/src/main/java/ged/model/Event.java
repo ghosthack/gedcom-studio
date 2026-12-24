@@ -62,6 +62,9 @@ public record Event(String tag, String type, GedDate date, String place, String 
     ///   keeps its place in the file next to `14 MAR 1979`.
     /// - An undated event stays after the event before it in the file; an
     ///   undated birth stays first.
+    /// - On the same date, death comes after everything else, and burial or
+    ///   cremation after death: an occupation or residence recorded in a death
+    ///   act is his life up to then, not after it.
     ///
     /// Each dated event carries the undated ones after it; the runs are then
     /// insertion-sorted, which is stable and needs no total order.
@@ -77,10 +80,27 @@ public record Event(String tag, String type, GedDate date, String place, String 
             int at = sorted.size();
             var d = run.getFirst().date();
             if (!d.hasYear() && run.getFirst().tag().equals("BIRT")) at = 0;
-            else if (d.hasYear()) while (at > 0 && after(sorted.get(at - 1).getFirst().date(), d)) at--;
+            else if (d.hasYear()) while (at > 0 && before(run.getFirst(), sorted.get(at - 1).getFirst())) at--;
             sorted.add(at, run);
         }
         return sorted.stream().flatMap(List::stream).toList();
+    }
+
+    /// Whether dated `e` goes before `prev`: `prev` is surely later, or the
+    /// two tie and `prev` ends a life that `e` doesn't end as late.
+    private static boolean before(Event e, Event prev) {
+        var p = prev.date();
+        if (after(p, e.date())) return true;
+        return p.hasYear() && !after(e.date(), p) && ending(prev.tag()) > ending(e.tag());
+    }
+
+    /// 1 for death, 2 for burial or cremation, 0 for the rest of a life.
+    private static int ending(String tag) {
+        return switch (tag) {
+            case "DEAT" -> 1;
+            case "BURI", "CREM" -> 2;
+            default -> 0;
+        };
     }
 
     /// Whether `a` is surely later than `b`; an undated `a` (a leading run) never is.

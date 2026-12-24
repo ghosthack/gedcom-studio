@@ -69,7 +69,7 @@ class EventOrderTest {
     /// The labels, in the order their lines appear in `text`.
     private static void assertOrder(List<String> labels, String text) {
         var found = text.lines().map(String::strip)
-                .flatMap(l -> labels.stream().filter(lab -> l.startsWith(lab + " ")))
+                .flatMap(l -> labels.stream().distinct().filter(lab -> l.startsWith(lab + " ")))
                 .toList();
         assertEquals(labels, found, text);
     }
@@ -85,6 +85,38 @@ class EventOrderTest {
         assertOrder(expected, run("show /families/F1"));
         assertOrder(expected, run("show"));
         assertOrder(expected, run("show /people/I2"));
+    }
+
+    /// Mariano's occupation and address come from his death act, so they
+    /// carry his date of death; they are his life up to it, not after it.
+    @Test
+    void deathAndBurialComeLastOnTheirDay() {
+        var g = Genealogy.of("""
+                0 HEAD
+                0 @I1@ INDI
+                1 NAME Mariano /Lombardo/
+                1 BIRT
+                2 DATE 8 JUN 1892
+                1 BURI
+                2 DATE 8 JUN 1946
+                1 DEAT
+                2 DATE 8 JUN 1946
+                2 PLAC Allison Bell 770, Quilmes
+                1 OCCU Carpintero
+                2 DATE 8 JUN 1946
+                1 RESI
+                2 DATE 1946
+                2 PLAC José C. Matienzo 54, Quilmes
+                1 RESI
+                2 DATE 9 JUN 1946
+                2 PLAC Nowhere
+                0 TRLR
+                """);
+        var ps = new PrintStream(out, true, StandardCharsets.UTF_8);
+        shell = new Shell(new Navigator(new FileSystem(g), g.person("I1")), ps, ps, Style.PLAIN);
+        var r = run("show");
+        assertOrder(List.of("Born", "Occupation", "Residence", "Died", "Buried", "Residence"), r);
+        assertTrue(r.indexOf("Matienzo") < r.indexOf("Nowhere"), r);
     }
 
     @Test
